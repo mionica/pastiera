@@ -585,7 +585,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
                 keyCode == KEYCODE_SYM
     }
 
-    private val isMinimalPhoneHardwareActive : Boolean = DeviceSpecific.isMinimalPhoneDevice
+    private val isMinimalPhoneHardwareActive = DeviceSpecific.isMinimalPhoneDevice()
 
     private fun openQuickLauncher(): Boolean = QuickLauncherOpener.open(this)
 
@@ -2331,7 +2331,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
     }
 
     private val resolveTrackpadEventDevice = TrackpadEventDeviceResolver.resolve(
-            physicalKeyboardName = DeviceSpecific.physicalKeyboardName,
+            physicalKeyboardName = DeviceSpecific.physicalKeyboardName(),
             firmwareIncremental = Build.VERSION.INCREMENTAL.orEmpty()
         )
 
@@ -3771,7 +3771,8 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
         }
     }
 
-    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard
+    private val needsRemapping = DeviceSpecific.needsEventRemapping()
+    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard()
 
     override fun onKeyLongPress(keyCode_: Int, event_: KeyEvent?): Boolean {
         if (!replayingProtectedNumberKey) {
@@ -3783,7 +3784,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
                 configuration = accidentalInput.configuration
             )?.let { return true }
         }
-        val remapped = if (hasBlackberryKeyboard) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
+        val remapped = if (needsRemapping) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
         val keyCode = if (remapped != null) remapped.keyCode else keyCode_
         val event = if (remapped != null) remapped.event else event_
         // Handle long press even when the keyboard is hidden but we still have a valid InputConnection.
@@ -3830,7 +3831,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
                     return true
                 }
             }
-            val remapped = if (hasBlackberryKeyboard) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
+            val remapped = if (needsRemapping) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
             val keyCode = if (remapped != null) remapped.keyCode else keyCode_
             val event = if (remapped != null) remapped.event else event_
             bounceKeyFilter.shouldConsumeKeyDown(this, keyCode, event)?.let { suppressed ->
@@ -4513,7 +4514,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
                 null -> Unit
             }
         }
-        val remapped = if (hasBlackberryKeyboard) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
+        val remapped = if (needsRemapping) DeviceSpecific.remapHardwareKeyEvent( keyCode_, event_ ) else null
         val keyCode = if (remapped != null) remapped.keyCode else keyCode_
         val event = if (remapped != null) remapped.event else event_
         if (keyCode == KeyEvent.KEYCODE_ENTER && consumeAltEnterUntilKeyUp) {
@@ -5041,7 +5042,7 @@ class PhysicalKeyboardInputMethodService : InputMethodService() {
         }
     }
 
-    val isTitan2Device = DeviceSpecific.isTitan2Device
+    val isTitan2Device = DeviceSpecific.isTitan2Device()
     private fun handleNativeImeTrackpadMotion(event: MotionEvent, origin: String): Boolean {
         if (!isNativeImeTrackpadProviderActive()) {
             return false

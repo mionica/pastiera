@@ -66,8 +66,15 @@ object DeviceSpecific {
 
     private const val KEYCODE_CTRL: Int = KeyEvent.KEYCODE_CTRL_LEFT
     private const val KEYCODE_SYM: Int = KeyEvent.KEYCODE_SYM
+    // Zinwa Q25: use right shift as CTRL, right ALT as SYM
     private const val KEYCODE_Q25_CTRL: Int = KeyEvent.KEYCODE_SHIFT_RIGHT
     private const val KEYCODE_Q25_SYM: Int = KeyEvent.KEYCODE_ALT_RIGHT
+
+    // Unihertz Titan Slim with Gargoyle GSI: use NULL/183 as CTRL, MENU as SYM
+    private const val KEYCODE_GGSI_CTRL: Int = 0 // scancode 183
+    private const val SCANCODE_GGSI_CTRL: Int = 183
+    private const val KEYCODE_GGSI_SYM: Int = KeyEvent.KEYCODE_MENU
+
     private const val RELOADABLE_META_MASK: Int =
         KeyEvent.META_SHIFT_MASK or
             KeyEvent.META_ALT_MASK or
@@ -86,119 +93,112 @@ object DeviceSpecific {
     private const val META_SYM: Int = KeyEvent.META_SYM_ON
 
     private var lastQ25MetaState: Int = 0
+    private var lastGGSIMetaState: Int = 0
 
-    private val currentDeviceProfile = resolveDeviceProfile()
+    private var keyboardModelForProfileCached : KeyboardModel? = null
+    private fun keyboardModelForProfile() : KeyboardModel {
+        if (keyboardModelForProfileCached != null)
+            return keyboardModelForProfileCached!!
+        keyboardModelForProfileCached = resolveDeviceProfile().model
+        return keyboardModelForProfileCached!!
+    }
 
-    private val keyboardModelForProfile = currentDeviceProfile.model
+    var deviceNameCached : String? = null
+    fun deviceName() : String {
+        if (deviceNameCached != null)
+            return deviceNameCached!!
+        deviceNameCached = Build.BRAND + " " + Build.MODEL
+        return deviceNameCached!!
+    }
 
-    private val crtModel = keyboardModelForProfile
-
-    val deviceName = Build.BRAND + " " + Build.MODEL
-    val keyboardName = when (currentDeviceProfile.family) {
-        KeyboardFamily.BLACKBERRY -> "Blackberry"
-        KeyboardFamily.UNIHERTZ -> "Unihertz"
-        KeyboardFamily.MINIMAL -> "Minimal"
-        KeyboardFamily.UNKNOWN -> "unknown"
+    private var keyboardNameCached : String? = null
+    fun keyboardName() : String {
+        if (keyboardNameCached != null)
+            return keyboardNameCached!!
+        keyboardNameCached = when (resolveDeviceProfile().family) {
+            KeyboardFamily.BLACKBERRY -> "Blackberry"
+            KeyboardFamily.UNIHERTZ -> "Unihertz"
+            KeyboardFamily.MINIMAL -> "Minimal"
+            KeyboardFamily.UNKNOWN -> "unknown"
+        }
+        return keyboardNameCached!!
     }
 
     fun remapHardwareKeyEvent(
         keyCode: Int,
         event: KeyEvent?
     ): RemappedHardwareEvent {
-        val positionNormalized = normalizePhysicalKeyPosition(keyCode, event)
-        return when (crtModel) {
-            KeyboardModel.Q25 -> remapQ25KeyEvent(
-                positionNormalized.keyCode,
-                positionNormalized.event
-            )
-            else -> positionNormalized
+        val model = resolveDeviceProfile().model
+        // handle Q25 keys directly
+        if (model == KeyboardModel.Q25) {
+            if (shouldRemapQ25Event(keyCode, event))
+                return remapQ25KeyEvent(keyCode, event)
         }
+        else if (needsGGSIEventRemapping) {
+            if (shouldRemapGGSIEvent(keyCode, event))
+                return remapGGSIKeyEvent(keyCode, event)
+        }
+        // Key2 keyboards: normalize
+        else if (model == KeyboardModel.KEY2) {
+            val canonicalKeyCode = PhysicalKeyPositionNormalizer
+                .canonicalAlphabeticKeyCode(event?.scanCode ?: -1)
+                ?: keyCode
+            if (shouldRemapK2Event(keyCode, event, canonicalKeyCode))
+                return remapK2KeyEvent(canonicalKeyCode, event!!)
+        }
+        return RemappedHardwareEvent(keyCode, event)
     }
 
-    private fun normalizePhysicalKeyPosition(
-        keyCode: Int,
-        event: KeyEvent?
-    ): RemappedHardwareEvent {
-        val usesCanonicalAlphabeticPositions =
-            crtModel == KeyboardModel.KEY2
-        if (!usesCanonicalAlphabeticPositions) {
-            return RemappedHardwareEvent(keyCode, event)
-        }
+    // Q25 stuff
 
-        val canonicalKeyCode = PhysicalKeyPositionNormalizer
-            .canonicalAlphabeticKeyCode(event?.scanCode ?: -1)
-            ?: keyCode
-        return patchKeyCodeIfNeeded(keyCode, event, canonicalKeyCode)
+    private fun shouldRemapQ25Event(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KEYCODE_Q25_SYM || keyCode == KEYCODE_Q25_CTRL)
+            return true
+        if (event == null)
+            return false
+        val combinedMetaState = event.metaState or lastQ25MetaState
+        return (combinedMetaState and META_Q25_CTRL_OR_SYM) != 0
+    }
+
+    private fun shouldRemapGGSIEvent(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KEYCODE_GGSI_SYM)
+            return true
+        if (keyCode == KEYCODE_GGSI_CTRL && event?.scanCode == SCANCODE_GGSI_CTRL)
+            return true
+        return (lastGGSIMetaState and (META_SYM or META_CTRL)) != 0
     }
 
     private fun remapQ25KeyEvent(keyCode: Int, event: KeyEvent?): RemappedHardwareEvent {
-        if (!shouldRemapQ25Event(keyCode, event)) {
-            return RemappedHardwareEvent(keyCode, event)
-        }
-
         val normalizedKeyCode = when (keyCode) {
             KEYCODE_Q25_CTRL -> KEYCODE_CTRL
             KEYCODE_Q25_SYM -> KEYCODE_SYM
             else -> keyCode
         }
-
-        return RemappedHardwareEvent(
-            keyCode = normalizedKeyCode,
-            event = patchQ25MetaState(event)
-        )
+        return RemappedHardwareEvent(normalizedKeyCode, patchQ25MetaState(event))
     }
 
-    private fun patchKeyCodeIfNeeded(
-        keyCode: Int,
-        event: KeyEvent?,
-        normalizedKeyCode: Int
-    ): RemappedHardwareEvent {
-        if (event == null || normalizedKeyCode == keyCode) {
-            return RemappedHardwareEvent(normalizedKeyCode, event)
+    private fun remapGGSIKeyEvent(keyCode: Int, event: KeyEvent?): RemappedHardwareEvent {
+        val normalizedKeyCode = when (keyCode) {
+            KEYCODE_GGSI_CTRL -> if (event?.scanCode == SCANCODE_GGSI_CTRL) KEYCODE_CTRL else keyCode
+            KEYCODE_GGSI_SYM -> KEYCODE_SYM
+            else -> keyCode
         }
-
-        return RemappedHardwareEvent(
-            keyCode = normalizedKeyCode,
-            event = KeyEvent(
-                event.downTime,
-                event.eventTime,
-                event.action,
-                normalizedKeyCode,
-                event.repeatCount,
-                event.metaState,
-                event.deviceId,
-                event.scanCode,
-                event.flags,
-                event.source
-            )
-        )
-    }
-
-    private fun shouldRemapQ25Event(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KEYCODE_Q25_CTRL || keyCode == KEYCODE_Q25_SYM) {
-            return true
-        }
-        if (event == null) {
-            return false
-        }
-        val combinedMetaState = event.metaState or lastQ25MetaState
-        return (combinedMetaState and META_Q25_CTRL_OR_SYM) != 0
+        return RemappedHardwareEvent(normalizedKeyCode, patchGGSIMetaState(event))
     }
 
     private fun patchQ25MetaState(event: KeyEvent?): KeyEvent? {
-        if (event == null) {
+        if (event == null)
             return null
-        }
-
         val currentMetaState = event.metaState
         val combinedMetaState = currentMetaState or lastQ25MetaState
-        if ((combinedMetaState and META_Q25_CTRL_OR_SYM) == 0) {
-            lastQ25MetaState = currentMetaState
+        lastQ25MetaState = currentMetaState
+        if (((combinedMetaState and META_Q25_CTRL_OR_SYM) == 0) and
+            (event.keyCode != KEYCODE_Q25_SYM) and (event.keyCode != KEYCODE_Q25_CTRL))
+        {
             return event
         }
-        lastQ25MetaState = currentMetaState
-
-        val normalizedMetaState = rebuildNormalizedMetaState(currentMetaState)
+        val normalizedMetaState = rebuildQ25NormalizedMetaState(currentMetaState)
+        lastQ25MetaState = normalizedMetaState
         val normalizedKeyCode = when (event.keyCode) {
             KEYCODE_Q25_CTRL -> KEYCODE_CTRL
             KEYCODE_Q25_SYM -> KEYCODE_SYM
@@ -209,15 +209,12 @@ object DeviceSpecific {
             KEYCODE_Q25_SYM -> SCANCODE_TITAN2_SYM
             else -> event.scanCode
         }
-
-        if (
-            normalizedMetaState == currentMetaState &&
+        if (normalizedMetaState == currentMetaState &&
             normalizedKeyCode == event.keyCode &&
-            normalizedScanCode == event.scanCode
-        ) {
+            normalizedScanCode == event.scanCode)
+        {
             return event
         }
-
         return KeyEvent(
             event.downTime,
             event.eventTime,
@@ -232,13 +229,87 @@ object DeviceSpecific {
         )
     }
 
-    private fun rebuildNormalizedMetaState(metaState: Int): Int {
+    private fun patchGGSIMetaState(event: KeyEvent?): KeyEvent? {
+        if (event == null)
+            return null
+        if ((event.keyCode != KEYCODE_GGSI_SYM) and
+            ((event.keyCode != KEYCODE_GGSI_CTRL) or (event.scanCode != SCANCODE_GGSI_CTRL))) {
+            return event
+        }
+        val normalizedKeyCode = when (event.keyCode) {
+            KEYCODE_GGSI_CTRL -> if (event.scanCode == SCANCODE_GGSI_CTRL) KEYCODE_CTRL else event.keyCode
+            KEYCODE_GGSI_SYM -> KEYCODE_SYM
+            else -> event.keyCode
+        }
+        val normalizedScanCode = when (event.keyCode) {
+            KEYCODE_GGSI_CTRL -> if (event.scanCode == SCANCODE_GGSI_CTRL) SCANCODE_TITAN2_CTRL else event.scanCode
+            KEYCODE_GGSI_SYM -> SCANCODE_TITAN2_SYM
+            else -> event.scanCode
+        }
+        if (normalizedKeyCode == KEYCODE_CTRL) {
+            if (event.action == KeyEvent.ACTION_UP)
+                lastGGSIMetaState = lastGGSIMetaState and META_CTRL.inv()
+            else if (event.action == KeyEvent.ACTION_DOWN)
+                lastGGSIMetaState = lastGGSIMetaState or META_CTRL
+        }
+        else if (normalizedKeyCode == KEYCODE_SYM) {
+            if (event.action == KeyEvent.ACTION_UP)
+                lastGGSIMetaState = lastGGSIMetaState and META_SYM.inv()
+            else if (event.action == KeyEvent.ACTION_DOWN)
+                lastGGSIMetaState = lastGGSIMetaState or META_SYM
+        }
+        val normalizedMetaState = event.metaState and (META_CTRL or META_SYM).inv() or lastGGSIMetaState
+        if (normalizedKeyCode == event.keyCode &&
+            normalizedScanCode == event.scanCode &&
+            normalizedMetaState == event.metaState)
+        {
+            return event
+        }
+        return KeyEvent(
+            event.downTime,
+            event.eventTime,
+            event.action,
+            normalizedKeyCode,
+            event.repeatCount,
+            normalizedMetaState,
+            event.deviceId,
+            normalizedScanCode,
+            event.flags,
+            event.source
+        )
+    }
+
+    private fun rebuildQ25NormalizedMetaState(metaState: Int): Int {
         val mappedShift = if ((metaState and META_Q25_SHIFT) != 0) META_SHIFT else 0
         val mappedCtrl = if ((metaState and META_Q25_CTRL) != 0) META_CTRL else 0
         val mappedAlt = if ((metaState and META_Q25_ALT) != 0) META_ALT else 0
         val mappedSym = if ((metaState and META_Q25_SYM) != 0) META_SYM else 0
         val mappedMetaState = mappedShift or mappedCtrl or mappedAlt or mappedSym
         return (metaState and RELOADABLE_META_MASK.inv()) or mappedMetaState
+    }
+
+    // Key2 stuff
+
+    private fun shouldRemapK2Event(keyCode: Int, event: KeyEvent?, normalizedKeyCode: Int): Boolean {
+        return (keyCode != normalizedKeyCode) and (event != null)
+    }
+
+    private fun remapK2KeyEvent(keyCode: Int, event: KeyEvent): RemappedHardwareEvent {
+        return RemappedHardwareEvent(
+            keyCode = keyCode,
+            event = KeyEvent(
+                event.downTime,
+                event.eventTime,
+                event.action,
+                keyCode,
+                event.repeatCount,
+                event.metaState,
+                event.deviceId,
+                event.scanCode,
+                event.flags,
+                event.source
+            )
+        )
     }
 
     private data class BuildFingerprint(
@@ -264,79 +335,85 @@ object DeviceSpecific {
         }
     }
 
-    private var fingerprint : BuildFingerprint? = null
+    private var fingerprintCached : BuildFingerprint? = null
     private fun buildFingerprint() : BuildFingerprint {
-        if (fingerprint == null)
-            fingerprint = BuildFingerprint(
-                brand = Build.BRAND.orEmpty().lowercase(),
-                manufacturer = Build.MANUFACTURER.orEmpty().lowercase(),
-                model = Build.MODEL.orEmpty().lowercase(),
-                device = Build.DEVICE.orEmpty().lowercase(),
-                product = Build.PRODUCT.orEmpty().lowercase(),
-                board = Build.BOARD.orEmpty().lowercase(),
-                display = Build.DISPLAY.orEmpty().lowercase(),
-                fingerprint = Build.FINGERPRINT.orEmpty()
-            )
-        return fingerprint!!
+        if (fingerprintCached != null)
+            return fingerprintCached!!
+        fingerprintCached = BuildFingerprint(
+            brand = Build.BRAND.orEmpty().lowercase(),
+            manufacturer = Build.MANUFACTURER.orEmpty().lowercase(),
+            model = Build.MODEL.orEmpty().lowercase(),
+            device = Build.DEVICE.orEmpty().lowercase(),
+            product = Build.PRODUCT.orEmpty().lowercase(),
+            board = Build.BOARD.orEmpty().lowercase(),
+            display = Build.DISPLAY.orEmpty().lowercase(),
+            fingerprint = Build.FINGERPRINT.orEmpty()
+        )
+        return fingerprintCached!!
     }
 
+    private var currentDeviceProfileCached: DeviceProfile? = null
+    private var needsGGSIEventRemapping: Boolean = false
+
     private fun resolveDeviceProfile(): DeviceProfile {
+        if (currentDeviceProfileCached != null)
+            return currentDeviceProfileCached!!
         val fp = buildFingerprint()
-        if (isQ25(fp)) {
-            return DeviceProfile(
+        if (isQ25(fp))
+            currentDeviceProfileCached = DeviceProfile(
                 family = KeyboardFamily.BLACKBERRY,
                 model = KeyboardModel.Q25,
                 physicalLayoutName = "Q25",
                 needsEventRemapping = true
             )
-        }
-        if (isKey2(fp)) {
-            return DeviceProfile(
+        else if (isKey2(fp))
+            currentDeviceProfileCached = DeviceProfile(
                 family = KeyboardFamily.BLACKBERRY,
                 model = KeyboardModel.KEY2,
                 physicalLayoutName = "key2",
                 needsEventRemapping = false
             )
-        }
-        if (isTitan2EliteQwerty(fp)) {
-            return DeviceProfile(
+        else if (isTitan2EliteQwerty(fp)) {
+            currentDeviceProfileCached = DeviceProfile(
                 family = KeyboardFamily.UNIHERTZ,
                 model = KeyboardModel.TITAN_2_ELITE_QWERTY,
                 physicalLayoutName = "titan2elite_qwerty",
                 needsEventRemapping = false
             )
         }
-        if (isTitanFamily(fp)) {
+        else if (isTitanFamily(fp)) {
             val model = resolveTitanModel(fp)
-            return DeviceProfile(
+            currentDeviceProfileCached = DeviceProfile(
                 family = KeyboardFamily.UNIHERTZ,
                 model = model,
                 physicalLayoutName = when (model) {
                     KeyboardModel.TITAN_ORIGINAL -> "titan"
                     else -> "titan2"
                 },
-                needsEventRemapping = false
+                needsEventRemapping = isGargoyleROM(fp)
             )
+            needsGGSIEventRemapping = isGargoyleROM(fp)
         }
-        if (isMinimalPhone(fp)) {
-            return DeviceProfile(
+        else if (isMinimalPhone(fp))
+            currentDeviceProfileCached = DeviceProfile(
                 family = KeyboardFamily.MINIMAL,
                 model = KeyboardModel.MINIMAL_PHONE,
                 physicalLayoutName = "mp01",
                 needsEventRemapping = false
             )
-        }
-        return DeviceProfile(
-            family = KeyboardFamily.UNKNOWN,
-            model = KeyboardModel.UNKNOWN,
-            physicalLayoutName = "unknown",
-            needsEventRemapping = false
-        )
+        else
+            currentDeviceProfileCached = DeviceProfile(
+                family = KeyboardFamily.UNKNOWN,
+                model = KeyboardModel.UNKNOWN,
+                physicalLayoutName = "unknown",
+                needsEventRemapping = false
+            )
+        return currentDeviceProfileCached!!
     }
 
     fun detectedInputProfiles(): List<ResolvedInputProfile> {
         val profiles = mutableListOf<ResolvedInputProfile>()
-        val builtIn = currentDeviceProfile
+        val builtIn = resolveDeviceProfile()
         if (builtIn.model != KeyboardModel.UNKNOWN) {
             profiles += ResolvedInputProfile(
                 profileId = builtIn.physicalLayoutName,
@@ -402,6 +479,10 @@ object DeviceSpecific {
         return fp.containsAny("unihertz", "titan")
     }
 
+    private fun isGargoyleROM(fp: BuildFingerprint): Boolean {
+        return fp.containsAny("gargoyle")
+    }
+
     private fun isTitan2EliteQwerty(fp: BuildFingerprint): Boolean {
         val strictTokenMatch = fp.containsAny(
             "titan2elite_qwerty",
@@ -430,14 +511,17 @@ object DeviceSpecific {
         }
     }
 
+    private var detectedDeviceIdentityCached : DeviceIdentitySnapshot? = null
     fun detectedDeviceIdentity(): DeviceIdentitySnapshot {
+        if (detectedDeviceIdentityCached != null)
+            return detectedDeviceIdentityCached!!
         val fingerprint = buildFingerprint()
         val model = resolveDeviceProfile().model
         val fallbackName = listOf(fingerprint.brand, fingerprint.model)
             .filter(String::isNotBlank)
             .joinToString(" ")
             .ifBlank { "Unknown device" }
-        return DeviceIdentitySnapshot(
+        detectedDeviceIdentityCached =  DeviceIdentitySnapshot(
             stableId = when (model) {
                 KeyboardModel.Q25 -> "q25"
                 KeyboardModel.KEY2 -> "key2"
@@ -469,19 +553,61 @@ object DeviceSpecific {
             buildDisplay = fingerprint.display,
             buildFingerprint = fingerprint.fingerprint
         )
+        return detectedDeviceIdentityCached!!
     }
 
-    val physicalKeyboardName = currentDeviceProfile.physicalLayoutName
+    private var physicalKeyboardNameCached : String? = null
+    private var hasBlackberryKeyboardCached : Boolean? = null
+    private var hasUnihertzKeyboardCached : Boolean? = null
+    private var isTitan2DeviceCached : Boolean? = null
+    private var isTitan2EliteDeviceCached : Boolean? = null
+    private var isMinimalPhoneDeviceCached : Boolean? = null
+    private var needsEventRemappingCached : Boolean? = null
 
-    val hasBlackberryKeyboard = currentDeviceProfile.family == KeyboardFamily.BLACKBERRY
-    val hasUnihertzKeyboard = currentDeviceProfile.family == KeyboardFamily.UNIHERTZ
+    fun physicalKeyboardName() : String {
+        if (physicalKeyboardNameCached == null)
+            physicalKeyboardNameCached = resolveDeviceProfile().physicalLayoutName
+        return physicalKeyboardNameCached!!
+    }
 
-    val isTitan2Device = (currentDeviceProfile.model == KeyboardModel.TITAN_2) or
-        (currentDeviceProfile.model == KeyboardModel.TITAN_2_ELITE_QWERTY)
+    fun hasBlackberryKeyboard() : Boolean {
+        if (hasBlackberryKeyboardCached == null)
+            hasBlackberryKeyboardCached = resolveDeviceProfile().family == KeyboardFamily.BLACKBERRY
+        return hasBlackberryKeyboardCached!!
+    }
 
-    fun isTitan2EliteDevice() =
-        currentDeviceProfile.model == KeyboardModel.TITAN_2_ELITE_QWERTY
+    fun hasUnihertzKeyboard() : Boolean {
+        if (hasUnihertzKeyboardCached == null)
+            hasUnihertzKeyboardCached = resolveDeviceProfile().family == KeyboardFamily.UNIHERTZ
+        return hasUnihertzKeyboardCached!!
+    }
 
-    val isMinimalPhoneDevice = currentDeviceProfile.model == KeyboardModel.MINIMAL_PHONE
+    fun isTitan2Device() : Boolean {
+        if (isTitan2DeviceCached == null) {
+            val device = resolveDeviceProfile()
+            isTitan2DeviceCached =
+                (device.model == KeyboardModel.TITAN_2) or
+                        (device.model == KeyboardModel.TITAN_2_ELITE_QWERTY)
+        }
+        return isTitan2DeviceCached!!
+    }
+
+    fun isTitan2EliteDevice() : Boolean {
+        if (isTitan2EliteDeviceCached == null)
+            isTitan2EliteDeviceCached = resolveDeviceProfile().model == KeyboardModel.TITAN_2_ELITE_QWERTY
+        return isTitan2EliteDeviceCached!!
+    }
+
+    fun isMinimalPhoneDevice() : Boolean {
+        if (isMinimalPhoneDeviceCached == null)
+            isMinimalPhoneDeviceCached = resolveDeviceProfile().model == KeyboardModel.MINIMAL_PHONE
+        return isMinimalPhoneDeviceCached!!
+    }
+
+    fun needsEventRemapping() : Boolean {
+        if (needsEventRemappingCached == null)
+            needsEventRemappingCached = resolveDeviceProfile().needsEventRemapping
+        return needsEventRemappingCached!!
+    }
 
 }

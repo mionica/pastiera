@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import it.palsoftware.pastiera.core.Punctuation
 import it.palsoftware.pastiera.inputmethod.DeviceSpecific
 
-private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard
+private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard()
 
 /**
  * Text Input settings screen.

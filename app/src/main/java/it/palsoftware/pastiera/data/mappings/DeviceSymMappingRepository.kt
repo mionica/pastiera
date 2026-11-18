@@ -8,7 +8,7 @@ import it.palsoftware.pastiera.SettingsManager
 import it.palsoftware.pastiera.inputmethod.DeviceSpecific
 
 private val detectedInputProfiles = DeviceSpecific.detectedInputProfiles()
-private val physicalKeyboardName = DeviceSpecific.physicalKeyboardName
+private val physicalKeyboardName = DeviceSpecific.physicalKeyboardName()
 
 object DeviceSymProfileResolver {
     fun resolve(context: Context): String {

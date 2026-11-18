@@ -217,7 +217,7 @@ object SettingLinkRegistry {
     const val WEB_LINK_PATH_PREFIX = "/settings/"
     private val settingIdPattern = Regex("^[a-z0-9_]+(\\.[a-z0-9_]+)+$")
 
-    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard
+    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard()
 
     private fun entry(
         id: String,

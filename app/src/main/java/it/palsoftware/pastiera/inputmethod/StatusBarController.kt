@@ -1155,7 +1155,7 @@ class StatusBarController(
         }
     }
 
-    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard
+    private val hasBlackberryKeyboard = DeviceSpecific.hasBlackberryKeyboard()
 
     /**
      * Aggiorna la griglia emoji/caratteri con le mappature SYM.
